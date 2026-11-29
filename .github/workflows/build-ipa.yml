@@ -1,0 +1,45 @@
+name: Build IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack project
+        run: |
+          if [ ! -d scripts ]; then
+            unzip -q "$(ls *.zip | head -n 1)" -d unpacked
+            f=$(find unpacked -path '*/scripts/generate_xcodeproj.py' | head -n 1)
+            rsync -a "$(dirname "$(dirname "$f")")"/ ./
+          fi
+      - name: Generate Xcode project
+        run: |
+          python3 scripts/generate_xcodeproj.py
+          python3 scripts/validate_xcodeproj.py
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build -project JavaCraft.xcodeproj -scheme JavaCraft -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            JC_ENTITLEMENTS=JavaCraft/Config/JavaCraft-FreeAccount.entitlements \
+            2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
+      - name: Package IPA
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/JavaCraft.app Payload/
+          zip -qry JavaCraft-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JavaCraft-unsigned-ipa
+          path: JavaCraft-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
